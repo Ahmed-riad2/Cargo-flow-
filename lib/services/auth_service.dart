@@ -1,76 +1,84 @@
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:google_sign_in/google_sign_in.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
-/// Singleton class for handling Firebase Authentication and Google Sign-In.
+/// Class for handling Firebase Authentication with Email & Password.
 class AuthService {
-  static final AuthService _instance = AuthService._internal();
-  factory AuthService() => _instance;
-  AuthService._internal();
-
   final FirebaseAuth _auth = FirebaseAuth.instance;
-  final GoogleSignIn _googleSignIn = GoogleSignIn(scopes: ['email']);
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
 
-  /// Signs in with Google, creates/updates user document in Firestore, returns User or null on failure/cancellation.
-  Future<User?> signInWithGoogle() async {
+  /// Signs up with email and password, creates user document in Firestore, returns User or throws exception.
+  Future<User?> signUpWithEmail(String name, String email, String password, String phone, String role) async {
     try {
-      // Start Google Sign-In
-      final GoogleSignInAccount? googleUser = await _googleSignIn.signIn();
-      if (googleUser == null) {
-        print('Google Sign-In cancelled by user.');
-        return null; // User cancelled
+      final UserCredential userCredential = await _auth.createUserWithEmailAndPassword(
+        email: email.trim(),
+        password: password,
+      );
+      final User? user = userCredential.user;
+      if (user == null) {
+        print('Firebase sign-up failed: user is null.');
+        throw Exception('Sign-up failed: User creation unsuccessful.');
       }
 
-      // Get authentication details
-      final GoogleSignInAuthentication googleAuth =
-          await googleUser.authentication;
-      final AuthCredential credential = GoogleAuthProvider.credential(
-        accessToken: googleAuth.accessToken,
-        idToken: googleAuth.idToken,
-      );
+      // Create user document in Firestore
+      await _firestore.collection('users').doc(user.uid).set({
+        'uid': user.uid,
+        'name': name.trim(),
+        'email': email.trim(),
+        'phone': phone.trim(),
+        'role': role,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      print('Created new user document for ${user.uid}');
+      return user;
+    } on FirebaseAuthException catch (e) {
+      print('FirebaseAuthException during sign-up: ${e.code} - ${e.message}');
+      switch (e.code) {
+        case 'weak-password':
+          throw Exception('Password is too weak. Please choose a stronger password.');
+        case 'email-already-in-use':
+          throw Exception('An account already exists with this email address.');
+        case 'invalid-email':
+          throw Exception('Invalid email address format.');
+        default:
+          throw Exception('Sign-up failed: ${e.message}');
+      }
+    } catch (e) {
+      print('General exception during sign-up: $e');
+      throw Exception('Sign-up failed: $e');
+    }
+  }
 
-      // Sign in to Firebase
-      final UserCredential userCredential = await _auth.signInWithCredential(
-        credential,
+  /// Signs in with email and password, returns User or throws exception.
+  Future<User?> loginWithEmail(String email, String password) async {
+    try {
+      final UserCredential userCredential = await _auth.signInWithEmailAndPassword(
+        email: email.trim(),
+        password: password,
       );
       final User? user = userCredential.user;
       if (user == null) {
         print('Firebase sign-in failed: user is null.');
-        return null;
+        throw Exception('Login failed: User authentication unsuccessful.');
       }
-
-      // Ensure user document exists in Firestore
-      final docRef = _firestore.collection('users').doc(user.uid);
-      final doc = await docRef.get();
-
-      if (!doc.exists) {
-        // Create new document
-        await docRef.set({
-          'uid': user.uid,
-          'name': user.displayName ?? '',
-          'email': user.email ?? '',
-          'role': 'customer',
-          'createdAt': FieldValue.serverTimestamp(),
-        });
-        print('Created new user document for ${user.uid}');
-      } else {
-        // Update existing document (do not overwrite role)
-        await docRef.update({
-          'name': user.displayName ?? '',
-          'email': user.email ?? '',
-        });
-        print('Updated user document for ${user.uid}');
-      }
-
       print('Sign-in successful for user: ${user.uid}');
       return user;
     } on FirebaseAuthException catch (e) {
-      print('FirebaseAuthException during sign-in: ${e.message}');
-      throw Exception('Authentication failed: ${e.message}');
+      print('FirebaseAuthException during login: ${e.code} - ${e.message}');
+      switch (e.code) {
+        case 'user-not-found':
+          throw Exception('No user found with this email address.');
+        case 'wrong-password':
+          throw Exception('Incorrect password.');
+        case 'invalid-email':
+          throw Exception('Invalid email address format.');
+        case 'user-disabled':
+          throw Exception('This user account has been disabled.');
+        default:
+          throw Exception('Login failed: ${e.message}');
+      }
     } catch (e) {
-      print('General exception during sign-in: $e');
-      throw Exception('Sign-in failed: $e');
+      print('General exception during login: $e');
+      throw Exception('Login failed: $e');
     }
   }
 
@@ -88,11 +96,10 @@ class AuthService {
     }
   }
 
-  /// Signs out from Firebase Auth and Google Sign-In.
+  /// Signs out from Firebase Auth.
   Future<void> signOut() async {
     try {
       await _auth.signOut();
-      await _googleSignIn.signOut();
       print('Signed out successfully.');
     } catch (e) {
       print('Error during sign-out: $e');

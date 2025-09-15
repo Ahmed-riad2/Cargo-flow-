@@ -3,13 +3,24 @@ import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:device_preview/device_preview.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+
+import 'firebase_options.dart';
+import 'screens/auth/login_screen.dart';
+import 'screens/customer_home_screen.dart' as customer_screen;
+import 'screens/driver_home_screen.dart' as driver_screen;
+import 'screens/employee_dashboard_screen.dart' as employee_screen;
+import 'screens/admin_dashboard_screen.dart' as admin_screen;
+import 'services/auth_service.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Firebase.initializeApp();
+  await Firebase.initializeApp(
+    options: DefaultFirebaseOptions.currentPlatform,
+  );
   runApp(
     DevicePreview(
-      enabled: !kReleaseMode, // Enable DevicePreview only in debug mode
+      enabled: true,
       builder: (context) => const MyApp(),
     ),
   );
@@ -24,6 +35,7 @@ class MyApp extends StatefulWidget {
 
 class _MyAppState extends State<MyApp> {
   ThemeMode _themeMode = ThemeMode.light;
+  final AuthService _authService = AuthService();
 
   void _toggleThemeMode() {
     setState(() {
@@ -46,7 +58,8 @@ class _MyAppState extends State<MyApp> {
         brightness: Brightness.light,
       ),
       darkTheme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.blue, brightness: Brightness.dark),
+        colorScheme:
+            ColorScheme.fromSeed(seedColor: Colors.blue, brightness: Brightness.dark),
         useMaterial3: true,
       ),
       localizationsDelegates: const [
@@ -58,56 +71,69 @@ class _MyAppState extends State<MyApp> {
         Locale('en', ''),
         Locale('ar', ''),
       ],
-      home: HomeScreen(
-        themeMode: _themeMode,
-        toggleThemeMode: _toggleThemeMode,
-      ),
+      home: const AuthWrapper(),
     );
   }
 }
 
-class HomeScreen extends StatelessWidget {
-  final ThemeMode themeMode;
-  final VoidCallback toggleThemeMode;
+class AuthWrapper extends StatefulWidget {
+  const AuthWrapper({super.key});
 
-  const HomeScreen({
-    super.key,
-    required this.themeMode,
-    required this.toggleThemeMode,
-  });
+  @override
+  State<AuthWrapper> createState() => _AuthWrapperState();
+}
 
-  String _welcomeMessage(Locale locale) {
-    switch (locale.languageCode) {
-      case 'ar':
-        return 'مرحبًا بك في Cargo Flow';
-      case 'en':
-      default:
-        return 'Welcome to Cargo Flow';
+class _AuthWrapperState extends State<AuthWrapper> {
+  final AuthService _authService = AuthService();
+  User? _user;
+  String? _role;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkUser();
+  }
+
+  Future<void> _checkUser() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) {
+      setState(() {
+        _user = null;
+        _role = null;
+        _loading = false;
+      });
+      return;
     }
+    final role = await _authService.getUserRole(user.uid);
+    setState(() {
+      _user = user;
+      _role = role;
+      _loading = false;
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    final locale = Localizations.localeOf(context);
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(_welcomeMessage(locale)),
-        actions: [
-          IconButton(
-            icon: Icon(
-              themeMode == ThemeMode.light ? Icons.dark_mode : Icons.light_mode,
-            ),
-            onPressed: toggleThemeMode,
-            tooltip: themeMode == ThemeMode.light ? 'Switch to Dark Mode' : 'Switch to Light Mode',
-          ),
-        ],
-      ),
-      body: Center(
-        child: Text(
-          _welcomeMessage(locale),
-          style: Theme.of(context).textTheme.headlineMedium,
-        ),
-      ),
-    );
+    if (_loading) {
+      return const Scaffold(
+        body: Center(child: CircularProgressIndicator()),
+      );
+    }
+    if (_user == null) {
+      return const LoginScreen();
+    }
+    switch (_role) {
+      case 'customer':
+        return const customer_screen.CustomerHomeScreen();
+      case 'driver':
+        return const driver_screen.DriverHomeScreen();
+      case 'employee':
+        return const employee_screen.EmployeeDashboardScreen();
+      case 'admin':
+        return const admin_screen.AdminDashboardScreen();
+      default:
+        return const customer_screen.CustomerHomeScreen();
+    }
   }
 }
