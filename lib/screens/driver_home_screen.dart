@@ -1,7 +1,13 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:cargo_flow/services/firestore_service.dart';
+import 'package:cargo_flow/screens/auth/login_screen.dart';
+import 'package:cargo_flow/widgets/custom_map_widget.dart';
+import 'package:flutter_map/flutter_map.dart';
 
 class DriverHomeScreen extends StatefulWidget {
   const DriverHomeScreen({super.key});
@@ -13,8 +19,58 @@ class DriverHomeScreen extends StatefulWidget {
 class _DriverHomeScreenState extends State<DriverHomeScreen> {
   final FirestoreService _firestoreService = FirestoreService();
   final String uid = FirebaseAuth.instance.currentUser!.uid;
+  StreamSubscription<Position>? _positionStream;
+  final MapController _mapController = MapController();
 
-  final List<String> _statusOptions = ['In Port', 'Ready for Delivery', 'Returned', 'Delivered'];
+  final List<String> _statusOptions = ['On the Way', 'Delivered'];
+
+  @override
+  void initState() {
+    super.initState();
+    _requestLocationPermission();
+  }
+
+  @override
+  void dispose() {
+    _positionStream?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _requestLocationPermission() async {
+    LocationPermission permission = await Geolocator.checkPermission();
+    if (permission == LocationPermission.denied) {
+      permission = await Geolocator.requestPermission();
+      if (permission == LocationPermission.denied) {
+        // Handle denied permission
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Location permission denied')),
+          );
+        }
+        return;
+      }
+    }
+
+    if (permission == LocationPermission.deniedForever) {
+      // Handle permanently denied
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Location permission permanently denied')),
+        );
+      }
+      return;
+    }
+
+    // Start listening to location updates
+    _positionStream = Geolocator.getPositionStream(
+      locationSettings: const LocationSettings(
+        accuracy: LocationAccuracy.high,
+        distanceFilter: 10, // Update every 10 meters
+      ),
+    ).listen((Position position) {
+      _firestoreService.saveDriverLocation(uid, position.latitude, position.longitude);
+    });
+  }
 
   void _showUpdateStatusDialog(String orderId, String currentStatus) {
     String selectedStatus = currentStatus;
@@ -23,8 +79,8 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
       builder: (context) => AlertDialog(
         title: const Text('Update Order Status'),
         content: DropdownButtonFormField<String>(
-          value: selectedStatus,
-          items: _statusOptions.map((status) {
+          value: _statusOptions.contains(selectedStatus) ? selectedStatus : 'On the Way',
+          items: _statusOptions.toSet().toList().map((status) {
             return DropdownMenuItem(
               value: status,
               child: Text(status),
@@ -43,15 +99,19 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
           ElevatedButton(
             onPressed: () async {
               try {
-                await _firestoreService.updateOrderStatus(orderId, selectedStatus);
-                Navigator.of(context).pop();
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Status updated successfully')),
-                );
+                await _firestoreService.updateOrder(orderId, {'status': selectedStatus});
+                if (mounted) {
+                  Navigator.of(context).pop();
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Status updated successfully')),
+                  );
+                }
               } catch (e) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('Error: $e')),
-                );
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Error: $e')),
+                  );
+                }
               }
             },
             child: const Text('Update'),
@@ -66,6 +126,28 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Driver Dashboard'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.logout),
+            onPressed: () async {
+              try {
+                await FirebaseAuth.instance.signOut();
+                if (mounted) {
+                  Navigator.pushReplacement(
+                    context,
+                    MaterialPageRoute(builder: (context) => const LoginScreen()),
+                  );
+                }
+              } catch (e) {
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Error signing out: $e')),
+                  );
+                }
+              }
+            },
+          ),
+        ],
       ),
       body: StreamBuilder<QuerySnapshot>(
         stream: _firestoreService.getOrdersForDriver(uid),
@@ -80,22 +162,67 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
           if (orders.isEmpty) {
             return const Center(child: Text('No assigned orders'));
           }
-          return ListView.builder(
-            padding: const EdgeInsets.all(16.0),
-            itemCount: orders.length,
-            itemBuilder: (context, index) {
-              final order = orders[index].data() as Map<String, dynamic>;
-              return Card(
-                child: ListTile(
-                  title: Text('Container: ${order['containerNumber']}'),
-                  subtitle: Text('Status: ${order['status']}'),
-                  trailing: ElevatedButton(
-                    onPressed: () => _showUpdateStatusDialog(order['orderId'], order['status']),
-                    child: const Text('Update Status'),
-                  ),
+
+          // Collect markers for pickup and drop locations
+          final markers = <Marker>[];
+          for (final doc in orders) {
+            final order = doc.data() as Map<String, dynamic>;
+            final pickupLat = order['pickupLat'] as double?;
+            final pickupLng = order['pickupLng'] as double?;
+            final dropLat = order['dropLat'] as double?;
+            final dropLng = order['dropLng'] as double?;
+            if (pickupLat != null && pickupLng != null) {
+              markers.add(Marker(
+                point: LatLng(pickupLat, pickupLng),
+                child: const Icon(
+                  Icons.location_on,
+                  color: Colors.green,
+                  size: 40,
                 ),
-              );
-            },
+              ));
+            }
+            if (dropLat != null && dropLng != null) {
+              markers.add(Marker(
+                point: LatLng(dropLat, dropLng),
+                child: const Icon(
+                  Icons.location_on,
+                  color: Colors.red,
+                  size: 40,
+                ),
+              ));
+            }
+          }
+
+          return Column(
+            children: [
+              Expanded(
+                flex: 1,
+                child: ListView.builder(
+                  padding: const EdgeInsets.all(16.0),
+                  itemCount: orders.length,
+                  itemBuilder: (context, index) {
+                    final order = orders[index].data() as Map<String, dynamic>;
+                    return Card(
+                      child: ListTile(
+                        title: Text('Order: ${order['orderId']}'),
+                        subtitle: Text('Status: ${order['status']}'),
+                        trailing: ElevatedButton(
+                          onPressed: () => _showUpdateStatusDialog(order['orderId'], order['status']),
+                          child: const Text('Update Status'),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+              Expanded(
+                flex: 1,
+                child: CustomMapWidget(
+                  markers: markers,
+                  mapController: _mapController,
+                ),
+              ),
+            ],
           );
         },
       ),

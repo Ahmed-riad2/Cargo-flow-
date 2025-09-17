@@ -1,0 +1,8 @@
+- [x] Import LoginScreen from auth/login_screen.dart
+- [ ] Add actions to AppBar: IconButton with Icons.exit_to_app, onPressed: _logout
+- [ ] Implement _logout method: async, await FirebaseAuth.instance.signOut(), then Navigator.pushReplacement to LoginScreen
+ - [x] Create CustomMapWidget with search, current location, and markers
+- [x] Refactor CustomerHomeScreen to use CustomMapWidget
+- [x] Refactor DriverHomeScreen to use CustomMapWidget
+- [x] Refactor EmployeeDashboardScreen to use CustomMapWidget
+- [x] Fix location data inconsistency in DriverHomeScreen

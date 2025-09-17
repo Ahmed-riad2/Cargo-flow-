@@ -8,6 +8,35 @@ class FirestoreService {
 
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
 
+  /// Validates a container number using ISO 6346 check digit algorithm.
+  static bool validateContainerNumber(String value) {
+    if (value.length != 11) return false;
+    // Check first 4 are uppercase letters
+    for (int i = 0; i < 4; i++) {
+      if (!RegExp(r'[A-Z]').hasMatch(value[i])) return false;
+    }
+    // Check next 6 are digits
+    for (int i = 4; i < 10; i++) {
+      if (!RegExp(r'[0-9]').hasMatch(value[i])) return false;
+    }
+    // Check last is digit
+    if (!RegExp(r'[0-9]').hasMatch(value[10])) return false;
+    // Compute check digit
+    int sum = 0;
+    for (int i = 0; i < 10; i++) {
+      int val;
+      if (i < 4) {
+        val = value.codeUnitAt(i) - 'A'.codeUnitAt(0) + 10;
+      } else {
+        val = int.parse(value[i]);
+      }
+      sum += val * (1 << (9 - i));
+    }
+    int check = sum % 11;
+    if (check == 10) check = 0;
+    return check == int.parse(value[10]);
+  }
+
   // Stream methods
 
   /// Stream of orders for a specific customer.
@@ -141,7 +170,9 @@ class FirestoreService {
   /// Assigns a driver to an order.
   Future<void> assignDriverToOrder(String orderId, String driverId) async {
     try {
-      await _firestore.collection('orders').doc(orderId).update({'driverId': driverId});
+      await _firestore.collection('orders').doc(orderId).update({
+        'driverId': driverId,
+      });
       print('Assigned driver $driverId to order $orderId');
     } catch (e) {
       print('Error assigning driver to order $orderId: $e');
@@ -152,7 +183,9 @@ class FirestoreService {
   /// Updates the status of an order.
   Future<void> updateOrderStatus(String orderId, String status) async {
     try {
-      await _firestore.collection('orders').doc(orderId).update({'status': status});
+      await _firestore.collection('orders').doc(orderId).update({
+        'status': status,
+      });
       print('Updated status of order $orderId to $status');
     } catch (e) {
       print('Error updating order status $orderId: $e');
@@ -192,7 +225,10 @@ class FirestoreService {
   }
 
   /// Updates an invoice document with the provided data.
-  Future<void> updateInvoice(String invoiceId, Map<String, dynamic> data) async {
+  Future<void> updateInvoice(
+    String invoiceId,
+    Map<String, dynamic> data,
+  ) async {
     try {
       await _firestore.collection('invoices').doc(invoiceId).update(data);
       print('Updated invoice $invoiceId');
@@ -221,7 +257,8 @@ class FirestoreService {
         throw Exception('Order not found');
       }
       final customerId = order['customerId'] as String;
-      final invoiceId = 'inv_${orderId}_${DateTime.now().millisecondsSinceEpoch}';
+      final invoiceId =
+          'inv_${orderId}_${DateTime.now().millisecondsSinceEpoch}';
       await createInvoice({
         'invoiceId': invoiceId,
         'customerId': customerId,
@@ -265,7 +302,9 @@ class FirestoreService {
   /// Marks a notification as read.
   Future<void> markAsRead(String notificationId) async {
     try {
-      await _firestore.collection('notifications').doc(notificationId).update({'read': true});
+      await _firestore.collection('notifications').doc(notificationId).update({
+        'read': true,
+      });
       print('Marked notification $notificationId as read');
     } catch (e) {
       print('Error marking notification $notificationId as read: $e');
@@ -282,5 +321,39 @@ class FirestoreService {
       print('Error deleting notification $notificationId: $e');
       throw Exception('Failed to delete notification: $e');
     }
+  }
+
+  // Driver Locations Collection Methods
+
+  /// Saves the driver's location to Firestore.
+  Future<void> saveDriverLocation(
+    String driverId,
+    double latitude,
+    double longitude,
+  ) async {
+    try {
+      await _firestore.collection('driver_locations').doc(driverId).set({
+        'latitude': latitude,
+        'longitude': longitude,
+        'timestamp': FieldValue.serverTimestamp(),
+      });
+      print('Saved location for driver $driverId');
+    } catch (e) {
+      print('Error saving driver location: $e');
+      throw Exception('Failed to save driver location: $e');
+    }
+  }
+
+  /// Stream of driver location for a specific driver.
+  Stream<DocumentSnapshot> getDriverLocation(String driverId) {
+    return _firestore.collection('driver_locations').doc(driverId).snapshots();
+  }
+
+  /// Stream of all drivers.
+  Stream<QuerySnapshot> getAllDrivers() {
+    return _firestore
+        .collection('users')
+        .where('role', isEqualTo: 'driver')
+        .snapshots();
   }
 }

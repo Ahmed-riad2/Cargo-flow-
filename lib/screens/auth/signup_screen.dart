@@ -104,7 +104,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
                       value!.isEmpty ? 'Please enter your phone number' : null,
                 ),
                 DropdownButtonFormField<String>(
-                  value: _selectedRole,
+                  initialValue: _selectedRole,
                   items: _roles.map((role) {
                     return DropdownMenuItem(
                       value: role,
